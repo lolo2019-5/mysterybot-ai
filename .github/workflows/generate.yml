@@ -35,7 +35,7 @@ jobs:
       - name: Generer la video
         env:
           STORY_MODE: template
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python main.py --once
 
