@@ -29,7 +29,7 @@ load_dotenv(BASE / ".env")
 
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 STORY_MODE = os.getenv("STORY_MODE", "template").lower()
-PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "")
+PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "")
 VOICE = os.getenv("TTS_VOICE", "fr-FR-HenriNeural")
 VIDEO_SECONDS_MIN = int(os.getenv("VIDEO_SECONDS_MIN", "45"))
 VIDEO_SECONDS_MAX = int(os.getenv("VIDEO_SECONDS_MAX", "65"))
@@ -180,34 +180,43 @@ def make_caption_image(text: str, path: Path) -> None:
     img.save(path)
 
 
-def pexels_video(query: str, destination: Path) -> bool:
-    if not PEXELS_API_KEY:
+def pixabay_video(query: str, destination: Path) -> bool:
+    if not PIXABAY_API_KEY:
+        log.warning("Clé Pixabay absente.")
         return False
+
     try:
         response = requests.get(
-            "https://api.pexels.com/videos/search",
-            headers={"Authorization": PEXELS_API_KEY},
-            params={"query": query, "per_page": 8, "orientation": "portrait"},
+            "https://pixabay.com/api/videos/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query,
+                "per_page": 10,
+                "safesearch": "true",
+            },
             timeout=30,
         )
         response.raise_for_status()
-        videos = response.json().get("videos", [])
+        videos = response.json().get("hits", [])
+
         candidates = []
         for video in videos:
-            files = [f for f in video.get("video_files", []) if f.get("link")]
-            if files:
-                # Prefer a file large enough for a vertical 1080x1920 export.
-                files.sort(key=lambda f: (f.get("width", 0) * f.get("height", 0), f.get("quality") == "hd"), reverse=True)
-                candidates.append((video, files[0]))
+            formats = video.get("videos", {})
+            file_info = formats.get("medium") or formats.get("large")
+            if file_info and file_info.get("url"):
+                candidates.append(file_info)
+
         if not candidates:
             return False
-        video, file_info = random.choice(candidates[:5])
-        media = requests.get(file_info["link"], timeout=90)
+
+        file_info = random.choice(candidates)
+        media = requests.get(file_info["url"], timeout=90)
         media.raise_for_status()
         destination.write_bytes(media.content)
         return True
+
     except Exception as exc:
-        log.warning("Pexels indisponible pour '%s' : %s", query, exc)
+        log.warning("Pixabay indisponible pour '%s' : %s", query, exc)
         return False
 
 
@@ -254,7 +263,7 @@ def render_scene(index: int, scene: dict, folder: Path) -> Path:
     segment = folder / f"segment_{index:02d}.mp4"
     make_caption_image(narration, overlay)
 
-    has_clip = pexels_video(query, clip)
+    has_clip = pixabay_video(query, clip)
     if has_clip:
         video_input = ["-stream_loop", "-1", "-i", str(clip)]
     else:
@@ -306,7 +315,7 @@ def render_video(story: dict, timestamp: datetime) -> Path:
         "video": str(final_path),
         "created_at": timestamp.isoformat(),
         "publication": "À publier manuellement ou via une intégration TikTok officiellement autorisée.",
-        "pexels_used": bool(PEXELS_API_KEY),
+        "pixabay_used": bool(PIXABAY_API_KEY),
     }
     final_path.with_suffix(".json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     return final_path
