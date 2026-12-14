@@ -30,7 +30,7 @@ load_dotenv(BASE / ".env")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 STORY_MODE = os.getenv("STORY_MODE", "template").lower()
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "")
-VOICE = os.getenv("TTS_VOICE", "fr-FR-HenriNeural")
+VOICE = os.getenv("TTS_VOICE", "fr-FR-DeniseNeural")
 VIDEO_SECONDS_MIN = int(os.getenv("VIDEO_SECONDS_MIN", "45"))
 VIDEO_SECONDS_MAX = int(os.getenv("VIDEO_SECONDS_MAX", "65"))
 DAILY_TIMES = [x.strip() for x in os.getenv("DAILY_TIMES", "12:00,17:00,21:00").split(",") if x.strip()]
@@ -191,7 +191,7 @@ def pixabay_video(query: str, destination: Path) -> bool:
             params={
                 "key": PIXABAY_API_KEY,
                 "q": query,
-                "per_page": 10,
+                "per_page": 50,
                 "safesearch": "true",
             },
             timeout=30,
