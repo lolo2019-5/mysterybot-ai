@@ -1,0 +1,48 @@
+
+name: MysteryBot - Videos TikTok
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12 * * *"
+      timezone: "Europe/Paris"
+    - cron: "0 17 * * *"
+      timezone: "Europe/Paris"
+    - cron: "0 21 * * *"
+      timezone: "Europe/Paris"
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le bot
+        uses: actions/checkout@v4
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Installer FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Installer les dependances
+        run: pip install -r requirements.txt
+
+      - name: Generer la video
+        env:
+          STORY_MODE: template
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: python main.py
+
+      - name: Recuperer les videos
+        uses: actions/upload-artifact@v4
+        with:
+          name: mysterybot-videos
+          path: "**/*.mp4"
+          if-no-files-found: error
+          retention-days: 7
