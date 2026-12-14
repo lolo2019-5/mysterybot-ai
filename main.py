@@ -23,10 +23,11 @@ from PIL import Image, ImageDraw, ImageFont
 BASE = Path(__file__).resolve().parent
 OUTPUT = BASE / "output"
 WORK = BASE / "work"
-TZ = ZoneInfo(os.getenv("TIMEZONE", "Europe/Paris"))
 
+# On charge .env AVANT de lire les variables (sinon TIMEZONE etc. sont ignorées).
 load_dotenv(BASE / ".env")
 
+TZ = ZoneInfo(os.getenv("TIMEZONE", "Europe/Paris"))
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 STORY_MODE = os.getenv("STORY_MODE", "template").lower()
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "")
@@ -148,16 +149,12 @@ def get_font(size: int, bold: bool = True):
     return ImageFont.load_default()
 
 
-def make_caption_image(text: str, path: Path) -> None:
-    """Create a transparent 1080x1920 subtitle overlay with wrapped text."""
-    img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    font = get_font(54)
-    words = text.split()
+def wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[str]:
+    """Coupe le texte en lignes qui tiennent dans max_width pixels."""
     lines, current = [], ""
-    for word in words:
+    for word in text.split():
         trial = f"{current} {word}".strip()
-        if draw.textbbox((0, 0), trial, font=font, stroke_width=2)[2] <= 940:
+        if draw.textbbox((0, 0), trial, font=font, stroke_width=2)[2] <= max_width:
             current = trial
         else:
             if current:
@@ -165,12 +162,33 @@ def make_caption_image(text: str, path: Path) -> None:
             current = word
     if current:
         lines.append(current)
-    lines = lines[:4]
-    line_h = 72
-    total_h = len(lines) * line_h + 54
-    y0 = 1510
+    return lines
+
+
+def make_caption_image(text: str, path: Path) -> None:
+    """Create a transparent 1080x1920 subtitle overlay with wrapped text.
+
+    La taille de police diminue automatiquement si le texte est long,
+    pour que toute la narration reste visible (6 lignes maximum).
+    """
+    img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    max_lines = 6
+    size = 46
+    lines: list[str] = []
+    for size in (46, 40, 34):
+        font = get_font(size)
+        lines = wrap_text(draw, text, font, 940)
+        if len(lines) <= max_lines:
+            break
+    lines = lines[:max_lines]
+
+    line_h = int(size * 1.35)
+    total_h = len(lines) * line_h + 50
+    y0 = 1450 - total_h  # bas du bloc à y=1450 : hors de la zone masquée par l'interface TikTok
     draw.rounded_rectangle((45, y0, 1035, y0 + total_h), radius=28, fill=(0, 0, 0, 175))
-    y = y0 + 26
+    y = y0 + 22
     for line in lines:
         box = draw.textbbox((0, 0), line, font=font, stroke_width=2)
         x = (1080 - (box[2] - box[0])) // 2
@@ -220,6 +238,20 @@ def pixabay_video(query: str, destination: Path) -> bool:
         return False
 
 
+def pixabay_video_with_fallback(query: str, destination: Path) -> bool:
+    """Essaie la requête complète, puis des versions plus courtes (Pixabay aime les requêtes courtes)."""
+    if pixabay_video(query, destination):
+        return True
+    words = query.split()
+    for n in (3, 2):
+        if len(words) > n:
+            short = " ".join(words[:n])
+            log.info("Nouvel essai Pixabay avec : %s", short)
+            if pixabay_video(short, destination):
+                return True
+    return False
+
+
 def make_fallback_background(query: str, path: Path) -> None:
     """Create a simple branded background if no stock clip is available."""
     img = Image.new("RGB", (1080, 1920), (10, 8, 12))
@@ -263,7 +295,7 @@ def render_scene(index: int, scene: dict, folder: Path) -> Path:
     segment = folder / f"segment_{index:02d}.mp4"
     make_caption_image(narration, overlay)
 
-    has_clip = pixabay_video(query, clip)
+    has_clip = pixabay_video_with_fallback(query, clip)
     if has_clip:
         video_input = ["-stream_loop", "-1", "-i", str(clip)]
     else:
@@ -370,3 +402,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
