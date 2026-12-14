@@ -1,14 +1,13 @@
-
 name: MysteryBot - Videos TikTok
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 12 * * *"
+    - cron: "7 12 * * *"
       timezone: "Europe/Paris"
-    - cron: "0 17 * * *"
+    - cron: "7 17 * * *"
       timezone: "Europe/Paris"
-    - cron: "0 21 * * *"
+    - cron: "7 21 * * *"
       timezone: "Europe/Paris"
 
 jobs:
@@ -43,6 +42,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mysterybot-videos
-          path: "**/*.mp4"
+          path: |
+            output/*.mp4
+            output/*.txt
+            output/*.json
           if-no-files-found: error
           retention-days: 7
