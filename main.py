@@ -441,44 +441,74 @@ def make_caption_image(text: str, path: Path, speaker: str | None = None) -> Non
 # ---------------------------------------------------------------------------
 # FOND (Pixabay) ET VOIX
 # ---------------------------------------------------------------------------
-def pixabay_video(query: str, destination: Path) -> bool:
+_pixabay_off = False  # passe à True si Pixabay refuse la clé (on arrête d'insister)
+GENERIC_QUERIES = ["foggy forest", "dark night", "mist", "old building night", "cloudy sky"]
+
+
+def pixabay_get(url: str, params: dict) -> dict | None:
+    """Appelle Pixabay et explique clairement dans le journal ce qui ne va pas."""
+    global _pixabay_off
+    if _pixabay_off:
+        return None
     if not PIXABAY_API_KEY:
-        log.warning("Clé Pixabay absente.")
-        return False
-
+        log.warning("PIXABAY_API_KEY est vide : aucun fond ne sera téléchargé (vérifie le secret GitHub).")
+        _pixabay_off = True
+        return None
     try:
-        response = requests.get(
-            "https://pixabay.com/api/videos/",
-            params={
-                "key": PIXABAY_API_KEY,
-                "q": query,
-                "per_page": 50,
-                "safesearch": "true",
-            },
-            timeout=30,
-        )
-        response.raise_for_status()
-        videos = response.json().get("hits", [])
+        r = requests.get(url, params={"key": PIXABAY_API_KEY, "safesearch": "true", **params}, timeout=30)
+        if r.status_code in (400, 401, 403) and "key" in r.text.lower():
+            log.error("Pixabay refuse la clé API (HTTP %s) : %s", r.status_code, r.text[:150])
+            _pixabay_off = True
+            return None
+        if r.status_code == 429:
+            log.warning("Pixabay : trop de requêtes (429), passage au fond suivant.")
+            return None
+        r.raise_for_status()
+        return r.json()
+    except Exception as exc:
+        log.warning("Pixabay indisponible pour '%s' : %s", params.get("q"), exc)
+        return None
 
-        candidates = []
-        for video in videos:
-            formats = video.get("videos", {})
-            file_info = formats.get("medium") or formats.get("large")
-            if file_info and file_info.get("url"):
-                candidates.append(file_info)
 
-        if not candidates:
-            return False
-
-        file_info = random.choice(candidates)
-        media = requests.get(file_info["url"], timeout=90)
+def download(url: str, destination: Path) -> bool:
+    try:
+        media = requests.get(url, timeout=90)
         media.raise_for_status()
         destination.write_bytes(media.content)
         return True
-
     except Exception as exc:
-        log.warning("Pixabay indisponible pour '%s' : %s", query, exc)
+        log.warning("Téléchargement Pixabay échoué : %s", exc)
         return False
+
+
+def pixabay_video(query: str, destination: Path) -> bool:
+    data = pixabay_get("https://pixabay.com/api/videos/", {"q": query, "per_page": 50})
+    if not data:
+        return False
+    urls = []
+    for video in data.get("hits", []):
+        formats = video.get("videos", {})
+        info = formats.get("medium") or formats.get("large")
+        if info and info.get("url"):
+            urls.append(info["url"])
+    if not urls:
+        log.info("Pixabay vidéo : aucun résultat pour '%s'", query)
+        return False
+    return download(random.choice(urls), destination)
+
+
+def pixabay_image(query: str, destination: Path) -> bool:
+    """Photo verticale Pixabay, utilisée comme fond quand aucune vidéo n'est trouvée."""
+    data = pixabay_get("https://pixabay.com/api/", {
+        "q": query, "image_type": "photo", "orientation": "vertical", "per_page": 30})
+    if not data:
+        return False
+    urls = [h.get("largeImageURL") or h.get("webformatURL") for h in data.get("hits", [])]
+    urls = [u for u in urls if u]
+    if not urls:
+        log.info("Pixabay photo : aucun résultat pour '%s'", query)
+        return False
+    return download(random.choice(urls), destination)
 
 
 def pixabay_video_with_fallback(query: str, destination: Path) -> bool:
@@ -495,13 +525,36 @@ def pixabay_video_with_fallback(query: str, destination: Path) -> bool:
     return False
 
 
+def find_background(query: str, clip: Path, still: Path) -> str:
+    """Cherche un fond : 'video' (Pixabay), 'image' (photo Pixabay) ou 'none' (fond de secours)."""
+    if pixabay_video_with_fallback(query, clip):
+        return "video"
+    for q in random.sample(GENERIC_QUERIES, 2):
+        log.info("Fond générique Pixabay : %s", q)
+        if pixabay_video(q, clip):
+            return "video"
+    for q in (" ".join(query.split()[:2]), random.choice(GENERIC_QUERIES)):
+        if q and pixabay_image(q, still):
+            return "image"
+    return "none"
+
+
+def pixabay_selfcheck() -> None:
+    """Test rapide au début de chaque vidéo : le journal dit si Pixabay marche."""
+    data = pixabay_get("https://pixabay.com/api/videos/", {"q": "fog", "per_page": 3})
+    if data is not None:
+        log.info("Pixabay OK : la clé fonctionne.")
+    else:
+        log.error("Pixabay NE FONCTIONNE PAS (voir le message juste au-dessus) : fond de secours utilisé.")
+
+
 def make_fallback_background(query: str, path: Path) -> None:
     """Fond de secours si Pixabay ne renvoie rien : simple dégradé sombre, sans texte."""
     img = Image.new("RGB", (1080, 1920), (8, 10, 18))
     draw = ImageDraw.Draw(img)
     for y in range(1920):
         t = y / 1919
-        color = (int(22 - 16 * t), int(28 - 20 * t), int(48 - 36 * t))
+        color = (int(48 - 38 * t), int(62 - 48 * t), int(108 - 82 * t))
         draw.line((0, y, 1080, y), fill=color)
     img.save(path)
 
@@ -545,11 +598,12 @@ def render_scene(index: int, scene: dict, folder: Path, characters: dict) -> Pat
     segment = folder / f"segment_{index:02d}.mp4"
     make_caption_image(narration, overlay, None if speaker == NARRATOR else speaker)
 
-    has_clip = pixabay_video_with_fallback(query, clip)
-    if has_clip:
+    kind = find_background(query, clip, still)
+    if kind == "video":
         video_input = ["-stream_loop", "-1", "-i", str(clip)]
     else:
-        make_fallback_background(query, still)
+        if kind == "none":
+            make_fallback_background(query, still)
         video_input = ["-loop", "1", "-i", str(still)]
 
     cmd = ["ffmpeg", "-y", *video_input, "-i", str(audio), "-i", str(overlay)]
@@ -636,6 +690,7 @@ def render_video(story: dict, timestamp: datetime) -> Path:
 
 def generate_one() -> None:
     require_tools()
+    pixabay_selfcheck()
     now = datetime.now(TZ)
     log.info("Début de génération MysteryBot.")
     story = create_story()
